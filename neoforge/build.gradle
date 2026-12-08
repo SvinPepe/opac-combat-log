@@ -5,6 +5,8 @@ plugins {
 }
 
 def mcVer = stonecutter.node.metadata.version
+def modern = stonecutter.eval(mcVer, ">=26.0")
+def mcDepVer = modern ? project.property('minecraft_version_26_1') : mcVer
 
 if (stonecutter.eval(mcVer, "<26.0")) {
     apply plugin: 'dev.architectury.loom'
@@ -38,7 +40,6 @@ loom {
 def commonProject = stonecutter.node.sibling('common').project
 
 dependencies {
-    def mcDepVer = stonecutter.eval(mcVer, ">=26.0") ? project.property('minecraft_version_26_1') : mcVer
     minecraft "com.mojang:minecraft:${mcDepVer}"
     if (stonecutter.eval(mcVer, "<26.0")) {
         mappings loom.officialMojangMappings()
@@ -64,6 +65,18 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(ProcessResources).configureEach {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(commonProject.sourceSets.main.resources)
+    def metadata = [
+        mod_version: project.property('mod_version'),
+        mod_license: project.property('mod_license'),
+        mod_authors: project.property('mod_authors'),
+        minecraft_version_range: "[${mcDepVer}]",
+        neo_version_range: modern ? '[26.1.2,26.1.3)' : '[21.1,21.2)',
+        loader_version_range: '[1,)'
+    ]
+    inputs.properties(metadata)
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(metadata)
+    }
 }
 
 tasks.withType(Test).configureEach {

@@ -17,41 +17,32 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class ClaimBoundaryService {
-    private final Map<UUID, Vec3> lastValidPositions = new ConcurrentHashMap<>();
+    private final Map<UUID, ValidPosition> lastValidPositions = new ConcurrentHashMap<>();
 
-    public void updateValidPosition(ServerPlayer player) {
-        lastValidPositions.put(player.getUUID(), player.position());
+    public void startTracking(ServerPlayer player) {
+        lastValidPositions.put(player.getUUID(),
+                new ValidPosition((ServerLevel) player.level(), player.chunkPosition(), player.position()));
     }
 
     public void removePlayer(UUID playerUuid) {
         lastValidPositions.remove(playerUuid);
     }
 
-    public boolean validateAndEnforceBoundary(ServerPlayer player, CombatTag tag, double targetX, double targetY, double targetZ) {
-        if (tag == null || tag.isExpired()) {
-            updateValidPosition(player);
-            return true;
-        }
-
+    public void validateAndEnforceBoundary(ServerPlayer player, CombatTag tag) {
         ServerLevel level = (ServerLevel) player.level();
-        ChunkPos targetChunk = new ChunkPos((int) Math.floor(targetX) >> 4, (int) Math.floor(targetZ) >> 4);
-
-        if (OpacCombatHook.canEnterChunk(level, targetChunk, tag)) {
-            updateValidPosition(player);
-            return true;
+        if (OpacCombatHook.canEnterChunk(level, player.chunkPosition(), tag)) {
+            startTracking(player);
+            return;
         }
 
-        // Breach detected! Rollback to last valid position
-        enforceRollback(player, targetX, targetY, targetZ);
-        return false;
+        ValidPosition checkpoint = lastValidPositions.get(player.getUUID());
+        if (checkpoint != null && checkpoint.level() == level && OpacCombatHook.canEnterChunk(level, checkpoint.chunk(), tag)) {
+            enforceRollback(player, level, checkpoint.position());
+        }
     }
 
-    private void enforceRollback(ServerPlayer player, double targetX, double targetY, double targetZ) {
-        Vec3 lastValid = lastValidPositions.get(player.getUUID());
-        if (lastValid == null) {
-            lastValid = player.position();
-        }
-
+    private void enforceRollback(ServerPlayer player, ServerLevel level, Vec3 lastValid) {
+        Vec3 attemptedPosition = player.position();
         // Reset movement speed
         player.setDeltaMovement(Vec3.ZERO);
 
@@ -68,13 +59,12 @@ public final class ClaimBoundaryService {
         }
 
         // Apply a small knockback vector away from target chunk
-        Vec3 pushback = lastValid.subtract(targetX, targetY, targetZ).normalize().scale(0.3);
+        Vec3 pushback = lastValid.subtract(attemptedPosition).normalize().scale(0.3);
         if (pushback.lengthSqr() > 0.001) {
             player.push(pushback.x, 0.1, pushback.z);
             player.hurtMarked = true;
         }
 
-        ServerLevel level = (ServerLevel) player.level();
         level.playSound(
                 null,
                 lastValid.x, lastValid.y, lastValid.z,
@@ -97,5 +87,8 @@ public final class ClaimBoundaryService {
                         .withStyle(ChatFormatting.RED, ChatFormatting.BOLD),
                 true
         );
+    }
+
+    private record ValidPosition(ServerLevel level, ChunkPos chunk, Vec3 position) {
     }
 }

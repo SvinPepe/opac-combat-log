@@ -3,8 +3,6 @@ package dev.customclaims.combatlog.fabric;
 import dev.customclaims.combatlog.OpacCombatLog;
 import dev.customclaims.combatlog.platform.PlatformHelperHolder;
 import dev.customclaims.combatlog.service.CombatInteractionLock;
-import dev.customclaims.combatlog.service.PvPDamageResolver;
-import java.util.Optional;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -20,14 +18,6 @@ public final class OpacCombatLogFabricMod implements ModInitializer {
     public void onInitialize() {
         PlatformHelperHolder.setPlatformHelper(new FabricPlatformHelper());
         OpacCombatLog.init();
-
-        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
-            if (entity instanceof ServerPlayer victim && amount > 0.0f) {
-                Optional<ServerPlayer> attackerOpt = PvPDamageResolver.resolveAttacker(source, victim);
-                attackerOpt.ifPresent(attacker -> OpacCombatLog.getManager().tag(attacker, victim));
-            }
-            return true;
-        });
 
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
             if (entity instanceof ServerPlayer player) {

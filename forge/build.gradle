@@ -41,6 +41,16 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(ProcessResources).configureEach {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(commonProject.sourceSets.main.resources)
+    def metadata = [
+        mod_version: project.property('mod_version'),
+        mod_license: project.property('mod_license'),
+        mod_authors: project.property('mod_authors'),
+        minecraft_version_range: "[${mcVer}]"
+    ]
+    inputs.properties(metadata)
+    filesMatching('META-INF/mods.toml') {
+        expand(metadata)
+    }
 }
 
 tasks.withType(Test).configureEach {

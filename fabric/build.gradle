@@ -48,6 +48,11 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(ProcessResources).configureEach {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(commonProject.sourceSets.main.resources)
+    def metadata = [mod_version: project.property('mod_version'), minecraft_version: mcVer]
+    inputs.properties(metadata)
+    filesMatching('fabric.mod.json') {
+        expand(metadata)
+    }
 }
 
 tasks.withType(Test).configureEach {

@@ -58,10 +58,9 @@ class WarfareCompatTest {
 
     @Test
     void testCanEnterChunkRulesWhenCombatInWilderness() {
-        CombatTag tag = new CombatTag(UUID.randomUUID(), "Enemy", System.currentTimeMillis() + 10000L, Optional.empty());
-
-        // Combat originated in wilderness -> tag.getOriginClaimOwner() is empty
-        assertTrue(tag.getOriginClaimOwner().isEmpty());
+        long now = System.currentTimeMillis();
+        CombatTag tag = new CombatTag(Optional.empty());
+        tag.recordOpponent(UUID.randomUUID(), "Enemy", now, now + 10000L, true);
 
         // When targetOwner is empty (wilderness or war chunk treated as wilderness) -> canEnterChunk is true
         // Null level returns empty claim owner, which models wilderness

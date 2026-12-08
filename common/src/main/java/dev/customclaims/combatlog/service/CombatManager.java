@@ -4,7 +4,7 @@ import dev.customclaims.combatlog.config.CombatLogConfig;
 import dev.customclaims.combatlog.model.CombatTag;
 import dev.customclaims.combatlog.opac.OpacCombatHook;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
@@ -13,12 +13,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.level.ChunkPos;
 
 public final class CombatManager {
     private final CombatLogConfig config;
     private final Map<UUID, CombatTag> activeTags = new ConcurrentHashMap<>();
     private final Map<UUID, Boolean> hadMayFly = new ConcurrentHashMap<>();
+    private final Set<UUID> applyingLogoutPenalty = ConcurrentHashMap.newKeySet();
     private final ClaimBoundaryService claimBoundaryService = new ClaimBoundaryService();
     private long tickCounter = 0L;
 
@@ -51,67 +51,61 @@ public final class CombatManager {
         if (player == null || hasBypass(player)) {
             return false;
         }
-        CombatTag tag = getTag(player.getUUID());
-        return tag != null && !tag.isExpired();
+        return getTag(player.getUUID()) != null;
     }
 
     public CombatTag getTag(UUID playerUuid) {
         CombatTag tag = activeTags.get(playerUuid);
-        if (tag != null && tag.isExpired()) {
-            untag(playerUuid);
-            return null;
-        }
-        return tag;
+        return tag != null && !tag.isExpired() ? tag : null;
     }
 
-    public void tag(ServerPlayer player1, ServerPlayer player2) {
-        if (player1 == null || player2 == null || player1.getUUID().equals(player2.getUUID())) {
+    public void tag(ServerPlayer attacker, ServerPlayer victim) {
+        if (attacker == null || victim == null || attacker.getUUID().equals(victim.getUUID())) {
             return;
         }
 
-        if (hasBypass(player1) || hasBypass(player2)) {
+        if (hasBypass(attacker) || hasBypass(victim) || applyingLogoutPenalty.contains(victim.getUUID())) {
             return;
         }
 
         long now = System.currentTimeMillis();
-        long expiry = now + (config.combatDurationSeconds * 1000L);
-
-        Optional<UUID> originClaim1 = OpacCombatHook.getClaimOwner((ServerLevel) player1.level(), player1.chunkPosition());
-        Optional<UUID> originClaim2 = OpacCombatHook.getClaimOwner((ServerLevel) player2.level(), player2.chunkPosition());
-
-        tagPlayer(player1, player2, expiry, originClaim1);
-        tagPlayer(player2, player1, expiry, originClaim2);
+        tagPlayer(attacker, victim, now, false);
+        tagPlayer(victim, attacker, now, true);
     }
 
-    private void tagPlayer(ServerPlayer player, ServerPlayer opponent, long expiry, Optional<UUID> originClaim) {
+    private void tagPlayer(ServerPlayer player, ServerPlayer opponent, long now, boolean tookDamage) {
         UUID uuid = player.getUUID();
-        CombatTag existing = activeTags.get(uuid);
+        CombatTag tag = activeTags.get(uuid);
 
-        if (existing == null || existing.isExpired()) {
-            if (!player.isCreative() && !player.isSpectator()) {
+        if (tag == null || tag.isExpired(now)) {
+            if (tag != null) {
+                finishCombat(player);
+            }
+            if (config.disableFlight && !player.isCreative() && !player.isSpectator()) {
                 hadMayFly.put(uuid, player.getAbilities().mayfly);
             }
-            activeTags.put(uuid, new CombatTag(opponent.getUUID(), opponent.getScoreboardName(), expiry, originClaim));
+            tag = new CombatTag(OpacCombatHook.getClaimIdentity((ServerLevel) player.level(), player.chunkPosition()));
+            activeTags.put(uuid, tag);
+            claimBoundaryService.startTracking(player);
             sendActionbar(player, Component.literal("⚔ In Combat with " + opponent.getScoreboardName() + "! (" + config.combatDurationSeconds + "s)")
                     .withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
-        } else {
-            existing.refreshExpiry(expiry);
         }
 
-        claimBoundaryService.updateValidPosition(player);
+        long expiry = now + config.combatDurationSeconds * 1000L;
+        tag.recordOpponent(opponent.getUUID(), opponent.getScoreboardName(), now, expiry, tookDamage);
 
         if (config.disableFlight) {
             enforceNoFlight(player);
         }
     }
 
-    public void untag(UUID playerUuid) {
+    private void clearCombat(UUID playerUuid) {
         activeTags.remove(playerUuid);
         hadMayFly.remove(playerUuid);
         claimBoundaryService.removePlayer(playerUuid);
     }
 
-    public void enforceNoFlight(ServerPlayer player) {
+    private void enforceNoFlight(ServerPlayer player) {
         if (player.isCreative() || player.isSpectator()) {
             return;
         }
@@ -131,13 +125,11 @@ public final class CombatManager {
         }
     }
 
-    public void restoreFlightIfNeeded(ServerPlayer player) {
-        if (player == null || !config.restoreFlightAfterCombat) {
-            return;
-        }
+    private void finishCombat(ServerPlayer player) {
         UUID uuid = player.getUUID();
-        Boolean hadFlight = hadMayFly.remove(uuid);
-        if (Boolean.TRUE.equals(hadFlight) && !player.isCreative() && !player.isSpectator()) {
+        boolean hadFlight = Boolean.TRUE.equals(hadMayFly.get(uuid));
+        clearCombat(uuid);
+        if (config.restoreFlightAfterCombat && hadFlight && !player.isCreative() && !player.isSpectator()) {
             player.getAbilities().mayfly = true;
             player.onUpdateAbilities();
         }
@@ -145,19 +137,20 @@ public final class CombatManager {
 
     public void handlePlayerDeath(ServerPlayer deceased) {
         UUID deceasedUuid = deceased.getUUID();
-        untag(deceasedUuid);
+        finishCombat(deceased);
 
         if (config.untagOnEnemyDeath) {
-            // If the opponent is only fighting this deceased player, untag the opponent immediately
+            MinecraftServer server = deceased.level().getServer();
             activeTags.forEach((uuid, tag) -> {
-                if (tag.getOpponentUuid().equals(deceasedUuid)) {
-                    ServerPlayer opponent = deceased.level().getServer() != null ? deceased.level().getServer().getPlayerList().getPlayer(uuid) : null;
+                if (tag.removeOpponent(deceasedUuid) && tag.isExpired()) {
+                    ServerPlayer opponent = server != null ? server.getPlayerList().getPlayer(uuid) : null;
                     if (opponent != null) {
                         sendActionbar(opponent, Component.literal("⚔ Opponent defeated! You are no longer in combat.")
                                 .withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
-                        restoreFlightIfNeeded(opponent);
+                        finishCombat(opponent);
+                    } else {
+                        clearCombat(uuid);
                     }
-                    untag(uuid);
                 }
             });
         }
@@ -166,42 +159,43 @@ public final class CombatManager {
     public void handlePlayerDisconnect(ServerPlayer player) {
         UUID uuid = player.getUUID();
         CombatTag tag = activeTags.get(uuid);
-
-        if (tag == null || tag.isExpired()) {
-            untag(uuid);
-            return;
-        }
-
+        long now = System.currentTimeMillis();
         MinecraftServer server = player.level().getServer();
-        if (server == null) {
-            untag(uuid);
+
+        if (tag == null || tag.isExpired(now) || server == null || !player.isAlive() || hasBypass(player)) {
+            finishCombat(player);
             return;
         }
 
-        ServerPlayer opponent = server.getPlayerList().getPlayer(tag.getOpponentUuid());
+        var lastAttacker = tag.lastAttacker(now);
+        ServerPlayer attacker = lastAttacker.map(hit -> server.getPlayerList().getPlayer(hit.uuid())).orElse(null);
+        DamageSource killSource = attacker != null
+                ? player.damageSources().playerAttack(attacker)
+                : player.damageSources().genericKill();
 
-        if (config.broadcastCombatLog) {
-            String oppName = opponent != null ? opponent.getScoreboardName() : tag.getOpponentName();
-            Component message = Component.literal("⚔ " + player.getScoreboardName() + " logged out during combat with " + oppName + " and was eliminated!")
+        if (!applyingLogoutPenalty.add(uuid)) {
+            return;
+        }
+        try {
+            player.hurt(killSource, Float.MAX_VALUE);
+            if (player.isAlive()) {
+                //? if <26.0 {
+                player.kill();
+                //?} else {
+                /*player.kill((ServerLevel) player.level());
+                *///?}
+            }
+        } finally {
+            applyingLogoutPenalty.remove(uuid);
+            finishCombat(player);
+        }
+
+        if (config.broadcastCombatLog && !player.isAlive()) {
+            String opponent = lastAttacker.map(hit -> " with " + hit.name()).orElse("");
+            Component message = Component.literal("⚔ " + player.getScoreboardName() + " logged out during combat" + opponent + " and was eliminated!")
                     .withStyle(ChatFormatting.RED, ChatFormatting.BOLD);
             server.getPlayerList().broadcastSystemMessage(message, false);
         }
-
-        // Deal lethal damage credited to attacker
-        DamageSource killSource = opponent != null
-                ? player.damageSources().playerAttack(opponent)
-                : player.damageSources().genericKill();
-
-        player.hurt(killSource, Float.MAX_VALUE);
-        if (player.isAlive()) {
-            //? if <26.0 {
-            player.kill();
-            //?} else {
-            /*player.kill((ServerLevel) player.level());
-            *///?}
-        }
-
-        untag(uuid);
     }
 
     public void tick(MinecraftServer server) {
@@ -211,15 +205,14 @@ public final class CombatManager {
         activeTags.forEach((uuid, tag) -> {
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
             if (player == null) {
-                untag(uuid);
+                clearCombat(uuid);
                 return;
             }
 
             if (tag.isExpired()) {
                 sendActionbar(player, Component.literal("⚔ You are no longer in combat.")
                         .withStyle(ChatFormatting.GREEN));
-                restoreFlightIfNeeded(player);
-                untag(uuid);
+                finishCombat(player);
                 return;
             }
 
@@ -228,7 +221,7 @@ public final class CombatManager {
             }
 
             // Boundary validation
-            claimBoundaryService.validateAndEnforceBoundary(player, tag, player.getX(), player.getY(), player.getZ());
+            claimBoundaryService.validateAndEnforceBoundary(player, tag);
 
             // Actionbar timer update
             if (isSecondTick && config.actionbarNotification) {
