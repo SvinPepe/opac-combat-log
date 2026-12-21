@@ -9,12 +9,17 @@ import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Commands.class)
 public class CommandsMixin {
     @Inject(method = "performCommand", at = @At("HEAD"), cancellable = true, require = 0)
-    private void onPerformCommand(ParseResults<CommandSourceStack> parseResults, String command, CallbackInfoReturnable<Integer> cir) {
+    //? if <1.21 {
+    /*private void onPerformCommand(ParseResults<CommandSourceStack> parseResults, String command, CallbackInfoReturnable<Integer> ci) {
+    *///?} else {
+    private void onPerformCommand(ParseResults<CommandSourceStack> parseResults, String command, CallbackInfo ci) {
+    //?}
         if (parseResults == null || parseResults.getContext() == null || parseResults.getContext().getSource() == null) {
             return;
         }
@@ -25,7 +30,11 @@ public class CommandsMixin {
             return;
         }
         if (CombatCommandFilter.isCommandBlocked(command, OpacCombatLog.getConfig().blockedCommands)) {
-            cir.setReturnValue(0);
+            //? if <1.21 {
+            /*ci.setReturnValue(0);
+            *///?} else {
+            ci.cancel();
+            //?}
             CombatCommandFilter.notifyCommandBlocked(player, command);
         }
     }

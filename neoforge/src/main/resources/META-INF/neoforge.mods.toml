@@ -1,14 +1,14 @@
 modLoader="javafml"
-loaderVersion="${loader_version_range}"
+loaderVersion="[4,)"
 license="${mod_license}"
-issueTrackerURL="https://github.com/SvinPepe/opac-combatlog/issues"
+issueTrackerURL="https://github.com/SvinPepe/opac-combat-log/issues"
 showAsResourcePack=false
 
 [[mods]]
 modId="opac_combatlog"
 version="${mod_version}"
 displayName="Open Parties and Claims: Combat Log"
-displayURL="https://github.com/SvinPepe/opac-combatlog"
+displayURL="https://github.com/SvinPepe/opac-combat-log"
 authors="${mod_authors}"
 credits="Built for servers that use Open Parties and Claims as the claim ownership system."
 description='''
@@ -25,14 +25,14 @@ side="SERVER"
 [[dependencies.opac_combatlog]]
 modId="minecraft"
 type="required"
-versionRange="${minecraft_version_range}"
+versionRange="[${minecraft_version}]"
 ordering="NONE"
 side="SERVER"
 
 [[dependencies.opac_combatlog]]
 modId="openpartiesandclaims"
 type="required"
-versionRange="[0.27.5,)"
+versionRange="[${opac_version},)"
 ordering="AFTER"
 side="SERVER"
 

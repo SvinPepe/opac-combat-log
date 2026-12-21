@@ -8,7 +8,7 @@ on:
       version:
         description: 'Version string (e.g. 1.1.0)'
         required: true
-        default: '1.1.0'
+        default: '1.1.1'
       version_type:
         description: 'Version type'
         required: true
@@ -62,6 +62,9 @@ jobs:
 
       - name: Build All Distribution Jars
         run: ./gradlew --no-daemon :neoforge:1.21.1:remapJar :fabric:1.21.1:remapJar :fabric:1.20.1:remapJar :forge:1.20.1:remapJar :neoforge:26.1:assemble
+
+      - name: Verify packaged mod metadata
+        run: python3 .github/verify_jars.py
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4

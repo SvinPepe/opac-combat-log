@@ -1,13 +1,13 @@
 modLoader="javafml"
 loaderVersion="[47,)"
 license="${mod_license}"
-issueTrackerURL="https://github.com/SvinPepe/opac-combatlog/issues"
+issueTrackerURL="https://github.com/SvinPepe/opac-combat-log/issues"
 
 [[mods]]
 modId="opac_combatlog"
 version="${mod_version}"
 displayName="Open Parties and Claims: Combat Log"
-displayURL="https://github.com/SvinPepe/opac-combatlog"
+displayURL="https://github.com/SvinPepe/opac-combat-log"
 authors="${mod_authors}"
 description='''
 Server-only combat log with OPAC safezone boundary protection, anti-cheat teleport rollback, container lock, and kill credit.
@@ -23,7 +23,7 @@ side="BOTH"
 [[dependencies.opac_combatlog]]
 modId="minecraft"
 mandatory=true
-versionRange="[1.20.1,)"
+versionRange="[${minecraft_version}]"
 ordering="NONE"
 side="BOTH"
 
